@@ -8,6 +8,7 @@ import {
   Maximize2,
   Minimize2,
   Pause,
+  PictureInPicture2,
   Play,
   Repeat,
   Repeat1,
@@ -91,6 +92,7 @@ import {
   shouldPortraitSmartSplit,
 } from './utils/posterLayout';
 import {useMediaSession} from './hooks/useMediaSession';
+import {useLyricPiP} from './hooks/useLyricPiP';
 import {DEMO_TRACK_ID, DEMO_TRACKS, generatePreviewWavUrl} from './utils/demoTracks';
 import {LyricStage} from './components/LyricStage';
 import {ControlDrawer} from './components/ControlDrawer';
@@ -951,6 +953,19 @@ export default function App() {
     onPrev: () => handleStepTrack(-1),
     onNext: () => handleStepTrack(1),
     onSeekTo: handleSeekToSeconds,
+  });
+
+  // Floating Picture-in-Picture mini lyric preview (Android Chrome, Samsung Internet Beta, Desktop)
+  const {isPiPSupported, isPiPActive, togglePiP} = useLyricPiP({
+    lines: displayedLines,
+    getCurrentTime,
+    timingOffsetSec,
+    theme: settings.theme,
+    isPlaying,
+    trackTitle: activeTrack.title,
+    trackArtist: activeTrack.artist,
+    duration,
+    onNotify: showToast,
   });
 
   // Relink a single audio file directly onto an existing track ID (preserving all lyrics, translations, timings & tags)
@@ -2193,6 +2208,32 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => void togglePiP()}
+              aria-disabled={!isPiPSupported}
+              className={`min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl transition-colors whitespace-nowrap ${
+                isPiPActive
+                  ? 'bg-current/20 hover:bg-current/25'
+                  : isPiPSupported
+                    ? 'hover:bg-current/10'
+                    : 'opacity-40 hover:opacity-60'
+              }`}
+              title={
+                !isPiPSupported
+                  ? 'Picture-in-Picture not supported in this browser'
+                  : isPiPActive
+                    ? 'Exit Picture-in-Picture lyric preview'
+                    : 'Picture-in-Picture Lyric Preview'
+              }
+              aria-label={isPiPActive ? 'Exit Picture-in-Picture' : 'Open Picture-in-Picture lyric preview'}
+            >
+              <PictureInPicture2 className="w-4 h-4 shrink-0" />
+              <span className="hidden md:inline text-sm font-semibold tracking-wide">
+                {isPiPActive ? 'Exit PiP' : 'PiP'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={toggleFullscreen}
               className="min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl hover:bg-current/10 transition-colors whitespace-nowrap"
               title="True Fullscreen Preview (F)"
@@ -2550,7 +2591,14 @@ export default function App() {
         )}
 
         {drawerTab === 'style' && (
-          <StyleTab theme={theme} onChange={handleUpdateTheme} />
+          <StyleTab
+            theme={theme}
+            onChange={handleUpdateTheme}
+            activeCoverUrl={activeCoverUrl}
+            activeTrackId={activeTrack.id}
+            activeTrackTitle={activeTrack.title}
+            activeTrackArtist={activeTrack.artist}
+          />
         )}
 
         {drawerTab === 'tags' && (

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {Check, Pipette} from 'lucide-react';
 import {
   ChromaPreset,
   LyricAnimation,
@@ -6,10 +7,26 @@ import {
   THEME_PRESETS,
   ThemeSettings,
 } from '../../types';
+import {getFallbackCoverDataUrl} from '../../utils/coverArt';
+import {extractDominantPalette, isLightColor} from '../../utils/colorPalette';
+import {CoverColorPickerModal} from './CoverColorPickerModal';
+
+type PaletteSlot = 'bgColor' | 'textColor' | 'bgGradientEnd' | 'textGradientEnd';
+
+const SLOT_LABELS: Record<PaletteSlot, string> = {
+  bgColor: 'Background',
+  textColor: 'Lyric Ink',
+  bgGradientEnd: 'Background End',
+  textGradientEnd: 'Lyric Ink End',
+};
 
 interface StyleTabProps {
   theme: ThemeSettings;
   onChange: (patch: Partial<ThemeSettings>) => void;
+  activeCoverUrl?: string;
+  activeTrackId?: string;
+  activeTrackTitle?: string;
+  activeTrackArtist?: string;
 }
 
 const LAYOUT_OPTIONS: Array<{id: LyricLayout; label: string; desc: string}> = [
@@ -32,9 +49,148 @@ const CHROMA_PRESETS: Array<{color: ChromaPreset; label: string}> = [
   {color: '#FF00FF', label: 'Magenta'},
 ];
 
-export const StyleTab: React.FC<StyleTabProps> = ({theme, onChange}) => {
+export const StyleTab: React.FC<StyleTabProps> = ({
+  theme,
+  onChange,
+  activeCoverUrl,
+  activeTrackId,
+  activeTrackTitle,
+  activeTrackArtist,
+}) => {
   const lightPresets = THEME_PRESETS.filter((p) => !p.isDark);
   const darkPresets = THEME_PRESETS.filter((p) => p.isDark);
+
+  const [focusedSlot, setFocusedSlot] = useState<PaletteSlot>('bgColor');
+  const [pickerSlot, setPickerSlot] = useState<PaletteSlot | null>(null);
+  const [coverPalette, setCoverPalette] = useState<string[]>([]);
+  const [paletteBlocked, setPaletteBlocked] = useState(false);
+
+  const effectiveCoverSrc = useMemo(() => {
+    if (activeCoverUrl) return activeCoverUrl;
+    return getFallbackCoverDataUrl(
+      activeTrackId || 'stack',
+      activeTrackTitle || 'STACK',
+      activeTrackArtist || 'Unknown Artist',
+    );
+  }, [activeCoverUrl, activeTrackArtist, activeTrackId, activeTrackTitle]);
+
+  // Keep focused slot visible if gradient is turned off while an end slot was focused
+  useEffect(() => {
+    if (
+      !theme.gradientEnabled &&
+      (focusedSlot === 'bgGradientEnd' || focusedSlot === 'textGradientEnd')
+    ) {
+      setFocusedSlot('bgColor');
+    }
+  }, [focusedSlot, theme.gradientEnabled]);
+
+  // Extract 5–6 dominant colors from the active song's cover art via offscreen canvas
+  useEffect(() => {
+    let cancelled = false;
+    setPaletteBlocked(false);
+
+    (async () => {
+      const colors = await extractDominantPalette(effectiveCoverSrc, 6);
+      if (cancelled) return;
+      if (colors.length > 0) {
+        setCoverPalette(colors);
+        setPaletteBlocked(false);
+      } else {
+        setCoverPalette([]);
+        setPaletteBlocked(Boolean(activeCoverUrl && /^https?:\/\//i.test(activeCoverUrl)));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCoverUrl, effectiveCoverSrc]);
+
+  const applySlotColor = useCallback(
+    (slot: PaletteSlot, hex: string) => {
+      if (slot === 'bgColor') {
+        onChange({presetId: 'custom', bgColor: hex, chromaEnabled: false});
+      } else if (slot === 'textColor') {
+        onChange({presetId: 'custom', textColor: hex});
+      } else if (slot === 'bgGradientEnd') {
+        onChange({bgGradientEnd: hex});
+      } else {
+        onChange({textGradientEnd: hex});
+      }
+    },
+    [onChange],
+  );
+
+  const getSlotValue = (slot: PaletteSlot): string => {
+    if (slot === 'bgColor') return theme.bgColor;
+    if (slot === 'textColor') return theme.textColor;
+    if (slot === 'bgGradientEnd') return theme.bgGradientEnd;
+    return theme.textGradientEnd;
+  };
+
+  const renderColorSlot = (slot: PaletteSlot) => {
+    const value = getSlotValue(slot);
+    const isFocused = focusedSlot === slot;
+    return (
+      <div key={slot} className="block">
+        <div className="flex items-center justify-between gap-1">
+          <button
+            type="button"
+            onClick={() => setFocusedSlot(slot)}
+            className={`text-xs transition-opacity ${
+              isFocused ? 'opacity-100 font-semibold' : 'opacity-65 hover:opacity-90'
+            }`}
+          >
+            {SLOT_LABELS[slot]}
+          </button>
+        </div>
+        <div
+          onClick={() => setFocusedSlot(slot)}
+          className={`mt-1 flex items-center gap-1.5 rounded-lg bg-current/8 border p-1 transition-colors ${
+            isFocused ? 'border-current/55' : 'border-current/15'
+          }`}
+        >
+          <input
+            type="color"
+            value={/^#[0-9a-fA-F]{6}$/.test(value) ? value : '#0B0C0E'}
+            onFocus={() => setFocusedSlot(slot)}
+            onChange={(e) => {
+              setFocusedSlot(slot);
+              applySlotColor(slot, e.target.value.toUpperCase());
+            }}
+            aria-label={`${SLOT_LABELS[slot]} native color picker`}
+            className="w-7 h-7 rounded cursor-pointer border-0 bg-transparent shrink-0"
+          />
+          <input
+            type="text"
+            value={value}
+            onFocus={() => setFocusedSlot(slot)}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (/^#[0-9a-fA-F]{0,6}$/.test(v)) {
+                applySlotColor(slot, v);
+              }
+            }}
+            aria-label={`${SLOT_LABELS[slot]} hex color`}
+            className="w-full min-w-0 bg-transparent text-xs font-mono uppercase focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setFocusedSlot(slot);
+              setPickerSlot(slot);
+            }}
+            className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md bg-current/10 hover:bg-current/20 shrink-0 transition-colors"
+            title={`Pick ${SLOT_LABELS[slot]} from cover art`}
+            aria-label={`Eyedropper for ${SLOT_LABELS[slot]}`}
+          >
+            <Pipette className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -282,83 +438,15 @@ export const StyleTab: React.FC<StyleTabProps> = ({theme, onChange}) => {
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <label className="block">
-            <span className="text-xs opacity-65">Background</span>
-            <div className="mt-1 flex items-center gap-2 rounded-lg bg-current/8 border border-current/15 p-1.5">
-              <input
-                type="color"
-                value={theme.bgColor}
-                onChange={(e) =>
-                  onChange({presetId: 'custom', bgColor: e.target.value, chromaEnabled: false})
-                }
-                className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent shrink-0"
-              />
-              <input
-                type="text"
-                value={theme.bgColor}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (/^#[0-9a-fA-F]{0,6}$/.test(v)) {
-                    onChange({presetId: 'custom', bgColor: v, chromaEnabled: false});
-                  }
-                }}
-                className="w-full bg-transparent text-sm font-mono uppercase focus:outline-none"
-              />
-            </div>
-          </label>
-
-          <label className="block">
-            <span className="text-xs opacity-65">Lyric Ink</span>
-            <div className="mt-1 flex items-center gap-2 rounded-lg bg-current/8 border border-current/15 p-1.5">
-              <input
-                type="color"
-                value={theme.textColor}
-                onChange={(e) => onChange({presetId: 'custom', textColor: e.target.value})}
-                className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent shrink-0"
-              />
-              <input
-                type="text"
-                value={theme.textColor}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (/^#[0-9a-fA-F]{0,6}$/.test(v)) {
-                    onChange({presetId: 'custom', textColor: v});
-                  }
-                }}
-                className="w-full bg-transparent text-sm font-mono uppercase focus:outline-none"
-              />
-            </div>
-          </label>
+          {renderColorSlot('bgColor')}
+          {renderColorSlot('textColor')}
         </div>
 
         {theme.gradientEnabled && (
           <div className="space-y-3 pt-1">
             <div className="grid grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-xs opacity-65">Background End</span>
-                <div className="mt-1 flex items-center gap-2 rounded-lg bg-current/8 border border-current/15 p-1.5">
-                  <input
-                    type="color"
-                    value={theme.bgGradientEnd}
-                    onChange={(e) => onChange({bgGradientEnd: e.target.value})}
-                    className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent shrink-0"
-                  />
-                  <span className="text-sm font-mono uppercase">{theme.bgGradientEnd}</span>
-                </div>
-              </label>
-
-              <label className="block">
-                <span className="text-xs opacity-65">Lyric Ink End</span>
-                <div className="mt-1 flex items-center gap-2 rounded-lg bg-current/8 border border-current/15 p-1.5">
-                  <input
-                    type="color"
-                    value={theme.textGradientEnd}
-                    onChange={(e) => onChange({textGradientEnd: e.target.value})}
-                    className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent shrink-0"
-                  />
-                  <span className="text-sm font-mono uppercase">{theme.textGradientEnd}</span>
-                </div>
-              </label>
+              {renderColorSlot('bgGradientEnd')}
+              {renderColorSlot('textGradientEnd')}
             </div>
 
             <label className="block">
@@ -377,6 +465,57 @@ export const StyleTab: React.FC<StyleTabProps> = ({theme, onChange}) => {
             </label>
           </div>
         )}
+
+        {/* Instant Cover Palette Row (1-Tap Matching) */}
+        <div className="pt-1 space-y-2">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-semibold opacity-80">Cover Palette</span>
+            <span className="text-[11px] opacity-60 truncate">
+              Tap to apply → {SLOT_LABELS[focusedSlot]}
+            </span>
+          </div>
+
+          {coverPalette.length > 0 ? (
+            <div className="grid grid-cols-6 gap-2">
+              {coverPalette.map((hex) => {
+                const isSelected = getSlotValue(focusedSlot).toUpperCase() === hex.toUpperCase();
+                const light = isLightColor(hex);
+                return (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => applySlotColor(focusedSlot, hex)}
+                    style={{backgroundColor: hex}}
+                    className={`h-10 rounded-lg border transition-transform active:scale-95 flex items-center justify-center ${
+                      isSelected
+                        ? 'border-current ring-2 ring-current/45'
+                        : 'border-black/20 dark:border-white/20 hover:scale-[1.04]'
+                    }`}
+                    title={`Apply ${hex} to ${SLOT_LABELS[focusedSlot]}`}
+                    aria-label={`Apply ${hex} to ${SLOT_LABELS[focusedSlot]}`}
+                  >
+                    {isSelected && (
+                      <Check
+                        className={`w-4 h-4 ${light ? 'text-black' : 'text-white'}`}
+                        strokeWidth={2.5}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : paletteBlocked ? (
+            <p className="text-xs opacity-60 leading-snug">
+              Remote cover blocks palette extraction — tap any Eyedropper button to sample an uploaded image.
+            </p>
+          ) : (
+            <div className="grid grid-cols-6 gap-2" aria-hidden="true">
+              {Array.from({length: 6}).map((_, idx) => (
+                <div key={idx} className="h-10 rounded-lg bg-current/10 border border-current/10" />
+              ))}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Chroma Key / Green Screen */}
@@ -426,6 +565,19 @@ export const StyleTab: React.FC<StyleTabProps> = ({theme, onChange}) => {
           Pair Chroma Key with Clean Capture Mode and Flash Cut animation for crisp video editing overlays.
         </p>
       </section>
+
+      <CoverColorPickerModal
+        open={pickerSlot !== null}
+        slotLabel={pickerSlot ? SLOT_LABELS[pickerSlot] : 'Color'}
+        initialColor={pickerSlot ? getSlotValue(pickerSlot) : theme.bgColor}
+        coverSrc={effectiveCoverSrc}
+        onPick={(hex) => {
+          if (pickerSlot) {
+            applySlotColor(pickerSlot, hex);
+          }
+        }}
+        onClose={() => setPickerSlot(null)}
+      />
     </div>
   );
 };
