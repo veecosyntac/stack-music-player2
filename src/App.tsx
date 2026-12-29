@@ -103,6 +103,7 @@ import {StyleTab} from './components/drawer/StyleTab';
 import {TagsTab} from './components/drawer/TagsTab';
 import {SettingsTab} from './components/drawer/SettingsTab';
 import {OfflineIndicator} from './components/OfflineIndicator';
+import {PWAInstallButton} from './components/PWAInstallButton';
 
 function isLightHex(hex: string): boolean {
   const clean = hex.replace('#', '');
@@ -2204,14 +2205,19 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-0.5 md:gap-1 shrink-0">
+            <PWAInstallButton
+              compact
+              className="rounded-xl hover:bg-current/10"
+            />
+
             <button
               type="button"
               onClick={() => {
                 setCleanCapture(true);
                 showToast('Clean Capture — double-tap or press Esc to show controls');
               }}
-              className="min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl hover:bg-current/10 transition-colors whitespace-nowrap"
+              className="min-h-[44px] min-w-[40px] md:min-w-[44px] px-2 md:px-2.5 flex items-center justify-center gap-1.5 rounded-xl hover:bg-current/10 transition-colors whitespace-nowrap"
               title="Clean Capture Mode (C)"
               aria-label="Enter clean capture mode"
             >
@@ -2223,7 +2229,7 @@ export default function App() {
               type="button"
               onClick={() => void togglePiP()}
               aria-disabled={!isPiPSupported}
-              className={`min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl transition-colors whitespace-nowrap ${
+              className={`min-h-[44px] min-w-[40px] md:min-w-[44px] px-2 md:px-2.5 flex items-center justify-center gap-1.5 rounded-xl transition-colors whitespace-nowrap ${
                 isPiPActive
                   ? 'bg-current/20 hover:bg-current/25'
                   : isPiPSupported
@@ -2248,7 +2254,7 @@ export default function App() {
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center gap-1.5 rounded-xl hover:bg-current/10 transition-colors whitespace-nowrap"
+              className="min-h-[44px] min-w-[40px] md:min-w-[44px] px-2 md:px-2.5 flex items-center justify-center gap-1.5 rounded-xl hover:bg-current/10 transition-colors whitespace-nowrap"
               title="True Fullscreen Preview (F)"
               aria-label={isFsActive ? 'Exit fullscreen' : 'Enter fullscreen'}
             >
@@ -2265,7 +2271,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="min-h-[44px] min-w-[44px] px-3 flex items-center justify-center gap-1.5 rounded-xl bg-current/12 hover:bg-current/18 transition-colors whitespace-nowrap"
+              className="min-h-[44px] min-w-[44px] px-2.5 md:px-3 flex items-center justify-center gap-1.5 rounded-xl bg-current/12 hover:bg-current/18 transition-colors whitespace-nowrap"
               aria-label="Open controls drawer"
             >
               <SlidersHorizontal className="w-4 h-4 shrink-0" />
