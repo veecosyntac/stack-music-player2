@@ -303,11 +303,11 @@ export default function App() {
   const [transformError, setTransformError] = useState<string | null>(null);
   const [transformCacheCount, setTransformCacheCount] = useState(0);
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, durationMs = 2600) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2600);
+    }, durationMs);
   }, []);
 
   // Safely replace or clear a track's cover blob: URL without ever revoking an active URL prematurely
@@ -1693,7 +1693,9 @@ export default function App() {
       }
 
       if (baseLines.length === 0) {
-        setTransformError('Load or paste lyrics first before translating or romanizing.');
+        const msg = 'Load or paste lyrics first before translating or romanizing.';
+        setTransformError(msg);
+        showToast(msg, 3600);
         return;
       }
 
@@ -1734,13 +1736,18 @@ export default function App() {
           body: JSON.stringify(payload),
         });
 
-        const data = (await res.json()) as {
-          items?: Array<{i: number; t: string}>;
-          error?: string;
-        };
+        const contentType = res.headers.get('content-type') || '';
+        const data = contentType.includes('application/json')
+          ? ((await res.json()) as {
+              items?: Array<{i: number; t: string}>;
+              error?: string;
+            })
+          : null;
 
-        if (!res.ok || !Array.isArray(data.items)) {
-          throw new Error(data.error || 'Could not transform lyrics.');
+        if (!res.ok || !data || !Array.isArray(data.items)) {
+          throw new Error(
+            data?.error || `Translation server error (HTTP ${res.status}). Check Settings > Secrets.`,
+          );
         }
 
         const lineLookup = new Map<number, string>();
@@ -1773,6 +1780,7 @@ export default function App() {
         setTransformError(msg);
         setTransformMode('original');
         setTransformLines(null);
+        showToast(msg, 5200);
       } finally {
         setTransformBusy(false);
       }
@@ -2548,7 +2556,7 @@ export default function App() {
       {toast && !cleanCapture && (
         <div
           role="status"
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-[8000] px-4 py-2 rounded-xl bg-[#10131A]/95 text-[#F4F1EA] border border-white/15 text-sm font-semibold tracking-wide shadow-xl whitespace-nowrap max-w-[92vw] truncate"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-[8000] px-4 py-2 rounded-xl bg-[#10131A]/95 text-[#F4F1EA] border border-white/15 text-sm font-semibold tracking-wide shadow-xl max-w-[92vw] text-center leading-snug"
         >
           {toast}
         </div>

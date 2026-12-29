@@ -11,9 +11,14 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
+function hasGeminiApiKey(): boolean {
+  const key = process.env.GEMINI_API_KEY;
+  return typeof key === 'string' && key.trim().length > 0;
+}
+
 // Shared server-side Gemini client
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('MISSING_GEMINI_API_KEY');
   }
@@ -21,6 +26,96 @@ function getGeminiClient(): GoogleGenAI {
     apiKey,
     httpOptions: {headers: {'User-Agent': 'aistudio-build'}},
   });
+}
+
+function classifyGeminiError(
+  err: unknown,
+  featureLabel: string,
+): {status: number; code: string; error: string} {
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const safeMessage = apiKey ? rawMessage.split(apiKey).join('[redacted]') : rawMessage;
+  const upper = safeMessage.toUpperCase();
+
+  if (safeMessage === 'MISSING_GEMINI_API_KEY') {
+    return {
+      status: 503,
+      code: 'missing_key',
+      error: `Missing GEMINI_API_KEY secret. Add it in Settings > Secrets to enable ${featureLabel}.`,
+    };
+  }
+  if (
+    upper.includes('API_KEY_INVALID') ||
+    upper.includes('API KEY NOT VALID') ||
+    upper.includes('UNAUTHENTICATED') ||
+    /\b401\b/.test(safeMessage)
+  ) {
+    return {
+      status: 401,
+      code: 'invalid_key',
+      error: 'Invalid GEMINI_API_KEY. Verify your key in Settings > Secrets.',
+    };
+  }
+  if (
+    upper.includes('PERMISSION_DENIED') ||
+    upper.includes('API_KEY_HTTP_REFERRER_BLOCKED') ||
+    upper.includes('API_KEY_IP_ADDRESS_BLOCKED') ||
+    upper.includes('API_KEY_SERVICE_BLOCKED') ||
+    upper.includes('RESTRICTED') ||
+    /\b403\b/.test(safeMessage)
+  ) {
+    return {
+      status: 403,
+      code: 'restricted_key',
+      error: 'GEMINI_API_KEY is restricted or denied permission (403). Check key restrictions in Settings > Secrets.',
+    };
+  }
+  if (upper.includes('RESOURCE_EXHAUSTED') || upper.includes('QUOTA') || /\b429\b/.test(safeMessage)) {
+    return {
+      status: 429,
+      code: 'quota_exceeded',
+      error: 'Gemini API quota reached (429). Try again later or check your plan in Settings > Secrets.',
+    };
+  }
+  if (upper.includes('NOT_FOUND') || /\b404\b/.test(safeMessage)) {
+    return {
+      status: 404,
+      code: 'model_not_found',
+      error: 'Gemini model not found (404). Check the configured model name on the server.',
+    };
+  }
+  if (upper.includes('INVALID_ARGUMENT') || /\b400\b/.test(safeMessage)) {
+    return {
+      status: 400,
+      code: 'bad_request',
+      error: 'Gemini API rejected the request (400). Try fewer lyric lines or retry.',
+    };
+  }
+  if (
+    upper.includes('FETCH FAILED') ||
+    upper.includes('ENOTFOUND') ||
+    upper.includes('ECONNREFUSED') ||
+    upper.includes('ETIMEDOUT')
+  ) {
+    return {
+      status: 502,
+      code: 'network_error',
+      error: 'Network error reaching Gemini API. Check server connectivity and try again.',
+    };
+  }
+
+  const concise = safeMessage.replace(/\s+/g, ' ').trim().slice(0, 140);
+  return {
+    status: 500,
+    code: 'api_error',
+    error: concise ? `Gemini API error: ${concise}` : `Unable to run ${featureLabel} right now.`,
+  };
+}
+
+function stripJsonCodeFence(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return fenced ? fenced[1].trim() : trimmed;
 }
 
 const MAX_LINES_PER_REQUEST = 250;
@@ -35,7 +130,10 @@ const app = express();
 app.use(express.json({limit: '1mb'}));
 
 app.get('/api/health', (_req, res) => {
-  res.json({ok: true});
+  res.json({
+    ok: true,
+    geminiConfigured: hasGeminiApiKey(),
+  });
 });
 
 app.post('/api/lyrics/transform', async (req, res) => {
@@ -120,7 +218,7 @@ app.post('/api/lyrics/transform', async (req, res) => {
       },
     });
 
-    const rawOutput = interaction.output_text?.trim() || '[]';
+    const rawOutput = stripJsonCodeFence(interaction.output_text || '[]');
     let parsed: LyricBatchItem[] = [];
     try {
       const maybeArray = JSON.parse(rawOutput);
@@ -147,6 +245,14 @@ app.post('/api/lyrics/transform', async (req, res) => {
       }
     }
 
+    if (nonEmpty.length > 0 && mapped.size === 0) {
+      res.status(502).json({
+        code: 'empty_output',
+        error: 'Gemini returned no usable output. Original lyrics were kept unchanged.',
+      });
+      return;
+    }
+
     // Graceful per-line fallback: any missing/blocked line retains original text
     const merged: LyricBatchItem[] = sanitized.map((orig) => ({
       i: orig.i,
@@ -160,27 +266,11 @@ app.post('/api/lyrics/transform', async (req, res) => {
       fallbackCount: nonEmpty.filter((item) => !mapped.has(item.i)).length,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (message === 'MISSING_GEMINI_API_KEY') {
-      res.status(503).json({
-        error: 'Gemini API key is not configured. Check Settings > Secrets to enable AI translation and CJK romanization.',
-      });
-      return;
+    const info = classifyGeminiError(err, 'AI Translate & Romanize');
+    if (info.code === 'api_error' || info.code === 'network_error') {
+      console.error('Lyrics transform error:', info.error);
     }
-    if (message.includes('429') || message.includes('RESOURCE_EXHAUSTED')) {
-      res.status(429).json({
-        error: 'Translation quota reached. Try again later or check your API plan in Settings > Secrets.',
-      });
-      return;
-    }
-    if (message.includes('403') || message.includes('PERMISSION_DENIED') || message.includes('API_KEY_INVALID')) {
-      res.status(403).json({
-        error: 'Gemini API key was rejected. Verify it in Settings > Secrets.',
-      });
-      return;
-    }
-    console.error('Lyrics transform error:', message);
-    res.status(500).json({error: 'Unable to process lyrics right now. Original lyrics remain unchanged.'});
+    res.status(info.status).json({code: info.code, error: info.error});
   }
 });
 
@@ -343,27 +433,11 @@ app.post('/api/lyrics/align', async (req, res) => {
       model: 'gemini-helium',
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (message === 'MISSING_GEMINI_API_KEY') {
-      res.status(503).json({
-        error: 'Gemini API key is not configured. Check Settings > Secrets to enable Gemini Align.',
-      });
-      return;
+    const info = classifyGeminiError(err, 'Gemini Align');
+    if (info.code === 'api_error' || info.code === 'network_error') {
+      console.error('Lyrics align error:', info.error);
     }
-    if (message.includes('429') || message.includes('RESOURCE_EXHAUSTED')) {
-      res.status(429).json({
-        error: 'Alignment quota reached. Try again later or check your API plan in Settings > Secrets.',
-      });
-      return;
-    }
-    if (message.includes('403') || message.includes('PERMISSION_DENIED') || message.includes('API_KEY_INVALID')) {
-      res.status(403).json({
-        error: 'Gemini API key was rejected. Verify it in Settings > Secrets.',
-      });
-      return;
-    }
-    console.error('Lyrics align error:', message);
-    res.status(500).json({error: 'Unable to run Gemini Align right now. Original timing remains unchanged.'});
+    res.status(info.status).json({code: info.code, error: info.error});
   }
 });
 
