@@ -1,0 +1,6 @@
+{
+  "name": "STACK",
+  "description": "Mobile-first PWA music player and full-screen poster typographic lyric engine built for 60fps performance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
