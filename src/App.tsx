@@ -957,6 +957,7 @@ export default function App() {
 
   // Floating Picture-in-Picture mini lyric preview (Android Chrome, Samsung Internet Beta, Desktop)
   const {isPiPSupported, isPiPActive, togglePiP} = useLyricPiP({
+    audioRef,
     lines: displayedLines,
     getCurrentTime,
     timingOffsetSec,
@@ -965,6 +966,18 @@ export default function App() {
     trackTitle: activeTrack.title,
     trackArtist: activeTrack.artist,
     duration,
+    onMediaPlay: () => {
+      const audio = audioRef.current;
+      if (audio && audio.paused) void togglePlay();
+    },
+    onMediaPause: () => {
+      const audio = audioRef.current;
+      if (audio && !audio.paused) {
+        audio.pause();
+        setIsPlaying(false);
+        setMediaSyncVersion((v) => v + 1);
+      }
+    },
     onNotify: showToast,
   });
 
