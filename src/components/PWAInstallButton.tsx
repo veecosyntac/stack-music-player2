@@ -97,7 +97,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <img
-                    src="/pwa-192x192.png"
+                    src="./pwa-192x192.png"
                     alt="STACK icon"
                     className="w-11 h-11 rounded-xl bg-white shrink-0 border border-white/15"
                   />
