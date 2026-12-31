@@ -104,6 +104,10 @@ import {TagsTab} from './components/drawer/TagsTab';
 import {SettingsTab} from './components/drawer/SettingsTab';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {PWAInstallButton} from './components/PWAInstallButton';
+import {
+  loadLocalGeminiKey,
+  transformLyricsDirectWithGemini,
+} from './utils/geminiClient';
 
 function isLightHex(hex: string): boolean {
   const clean = hex.replace('#', '');
@@ -1724,34 +1728,54 @@ export default function App() {
           return;
         }
 
-        const payload = {
-          mode: apiMode,
-          targetLang,
-          lines: baseLines.map((line, i) => ({i, t: line.text})),
-        };
+        const rawLines = baseLines.map((line, i) => ({i, t: line.text}));
+        const localGeminiKey = loadLocalGeminiKey();
+        let transformedItems: Array<{i: number; t: string}>;
 
-        const res = await fetch('/api/lyrics/transform', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify(payload),
-        });
+        if (localGeminiKey) {
+          transformedItems = await transformLyricsDirectWithGemini({
+            apiKey: localGeminiKey,
+            mode: apiMode,
+            targetLang,
+            lines: rawLines,
+          });
+        } else {
+          const payload = {
+            mode: apiMode,
+            targetLang,
+            lines: rawLines,
+          };
 
-        const contentType = res.headers.get('content-type') || '';
-        const data = contentType.includes('application/json')
-          ? ((await res.json()) as {
-              items?: Array<{i: number; t: string}>;
-              error?: string;
-            })
-          : null;
+          const res = await fetch('/api/lyrics/transform', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload),
+          });
 
-        if (!res.ok || !data || !Array.isArray(data.items)) {
-          throw new Error(
-            data?.error || `Translation server error (HTTP ${res.status}). Check Settings > Secrets.`,
-          );
+          if (res.status === 405) {
+            throw new Error(
+              'Static hosting detected (HTTP 405). Paste your Gemini API key below to enable Translate and AI Romanize (CJK).',
+            );
+          }
+
+          const contentType = res.headers.get('content-type') || '';
+          const data = contentType.includes('application/json')
+            ? ((await res.json()) as {
+                items?: Array<{i: number; t: string}>;
+                error?: string;
+              })
+            : null;
+
+          if (!res.ok || !data || !Array.isArray(data.items)) {
+            throw new Error(
+              data?.error || `Translation server error (HTTP ${res.status}). Check Settings > Secrets.`,
+            );
+          }
+          transformedItems = data.items;
         }
 
         const lineLookup = new Map<number, string>();
-        for (const item of data.items) {
+        for (const item of transformedItems) {
           if (typeof item.i === 'number' && typeof item.t === 'string') {
             lineLookup.set(item.i, item.t);
           }
@@ -2668,6 +2692,14 @@ export default function App() {
             onRequestPersist={handleRequestPersist}
             onClearStoredAudio={handleClearAllStoredAudio}
             onLoadPlaylistUrl={handleLoadPlaylistUrl}
+            onGeminiKeyChange={(saved) => {
+              setTransformError(null);
+              showToast(
+                saved
+                  ? 'Gemini API key saved locally in this browser'
+                  : 'Cleared local Gemini API key',
+              );
+            }}
           />
         )}
       </ControlDrawer>

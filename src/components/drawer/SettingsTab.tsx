@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Download,
   HardDrive,
+  KeyRound,
   Languages,
   Link2,
   Loader2,
@@ -13,6 +14,11 @@ import {
 import {AppSettings, TextTransformMode} from '../../types';
 import {PWAInstallButton} from '../PWAInstallButton';
 import {StorageQuotaInfo, formatBytes} from '../../utils/audioStorage';
+import {
+  clearLocalGeminiKey,
+  loadLocalGeminiKey,
+  saveLocalGeminiKey,
+} from '../../utils/geminiClient';
 
 interface SettingsTabProps {
   settings: AppSettings;
@@ -32,6 +38,7 @@ interface SettingsTabProps {
   onRequestPersist: () => void;
   onClearStoredAudio: () => void;
   onLoadPlaylistUrl: (url: string) => Promise<void>;
+  onGeminiKeyChange?: (saved: boolean) => void;
 }
 
 const TARGET_LANGUAGES = [
@@ -67,10 +74,27 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onRequestPersist,
   onClearStoredAudio,
   onLoadPlaylistUrl,
+  onGeminiKeyChange,
 }) => {
   const importInputRef = useRef<HTMLInputElement>(null);
   const [playlistUrl, setPlaylistUrl] = useState('/playlist.json');
   const [loadingPlaylist, setLoadingPlaylist] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState(() => loadLocalGeminiKey());
+  const [hasSavedGeminiKey, setHasSavedGeminiKey] = useState(() => Boolean(loadLocalGeminiKey()));
+
+  const handleSaveGeminiKey = () => {
+    const saved = saveLocalGeminiKey(geminiKeyInput);
+    setGeminiKeyInput(saved);
+    setHasSavedGeminiKey(Boolean(saved));
+    onGeminiKeyChange?.(Boolean(saved));
+  };
+
+  const handleClearGeminiKey = () => {
+    clearLocalGeminiKey();
+    setGeminiKeyInput('');
+    setHasSavedGeminiKey(false);
+    onGeminiKeyChange?.(false);
+  };
 
   const usageRatio =
     storageQuota && storageQuota.quotaBytes > 0
@@ -281,6 +305,54 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             {transformError}
           </div>
         )}
+
+        <div className="pt-2 space-y-2 border-t border-current/10">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="stack-local-gemini-key"
+              className="text-xs opacity-75 tracking-wide font-semibold inline-flex items-center gap-1.5"
+            >
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span>Gemini API Key (for GitHub Pages / static hosting)</span>
+            </label>
+            {hasSavedGeminiKey && (
+              <span className="text-[11px] font-semibold opacity-75 whitespace-nowrap">
+                Saved locally
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              id="stack-local-gemini-key"
+              type="password"
+              value={geminiKeyInput}
+              onChange={(e) => setGeminiKeyInput(e.target.value)}
+              placeholder="Paste your Gemini API key…"
+              autoComplete="off"
+              spellCheck={false}
+              className="flex-1 min-w-0 min-h-[42px] px-3 rounded-lg bg-current/8 border border-current/15 text-sm font-mono focus:outline-none focus:border-current/50"
+            />
+            <button
+              type="button"
+              onClick={handleSaveGeminiKey}
+              disabled={!geminiKeyInput.trim()}
+              className="min-h-[42px] px-3.5 rounded-lg bg-current/14 hover:bg-current/22 disabled:opacity-45 border border-current/20 text-xs font-semibold shrink-0"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={handleClearGeminiKey}
+              disabled={!hasSavedGeminiKey && !geminiKeyInput}
+              className="min-h-[42px] px-3 rounded-lg border border-current/18 opacity-75 hover:opacity-100 disabled:opacity-35 text-xs font-semibold shrink-0"
+            >
+              Clear
+            </button>
+          </div>
+          <p className="text-xs opacity-55 leading-snug">
+            Optional. Stored only in this browser&apos;s localStorage and called directly from your browser when set (bypassing <code>/api/lyrics/transform</code>). Restrict your key by HTTP referrer to your GitHub Pages domain in Google AI Studio.
+          </p>
+        </div>
       </section>
 
       {/* CORS Proxy */}
